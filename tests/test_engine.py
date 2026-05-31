@@ -166,6 +166,29 @@ def test_win_condition(engine):
     assert res["winner_id"] == current_player
     assert engine.state.status == "finished"
 
+@pytest.mark.xfail(reason="БАГ №1: get_public_state() не кладёт winner_id в payload", strict=True)
+def test_public_state_exposes_winner_id(engine):
+    """БАГ №1. Когда игра окончена, get_public_state() должен сообщать
+    winner_id — экран результатов (lobby.game_result) читает его как
+    state.get('winner_id'). Сейчас это поле в payload отсутствует, поэтому
+    на результатах победитель определяется неверно.
+
+    Помечен xfail(strict): когда баг починят, тест начнёт проходить и pytest
+    сообщит XPASS — сигнал снять метку."""
+    current_player = engine._current_player_id()
+    # Оставляем игроку одну подходящую карту и завершаем игру
+    valid = engine._new_card(color=engine.state.current_color, type="number", value=1)
+    engine.state.hands[current_player] = [valid]
+    engine.play_card(current_player, valid.id)
+
+    assert engine.state.status == "finished"
+    assert engine.state.winner_id == current_player  # во внутреннем стейте всё ок
+
+    public = engine.get_public_state()
+    assert "winner_id" in public, "get_public_state() не отдаёт winner_id"
+    assert public["winner_id"] == current_player
+
+
 def test_draw3_penalty(engine):
     current_player = engine._current_player_id()
     draw2_card = engine._new_card(color=engine.state.current_color, type="draw2")
