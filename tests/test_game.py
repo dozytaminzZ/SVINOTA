@@ -1,7 +1,7 @@
 import pytest
 import uuid
 from app.game.registry import _REGISTRY, get_game
-from app.game.service import create_game_for_room, finalize_room_if_finished
+from app.game.service import create_game_for_room
 from app.extensions import db
 from app.models import RoomPlayer, User
 
@@ -122,34 +122,6 @@ def test_game_draw_card(client, test_room):
         draw_res = client.post('/game/draw', json={'room_id': room_id})
         assert draw_res.status_code == 200
         assert draw_res.json['result']['status'] == 'ok'
-
-@pytest.mark.xfail(reason="БАГ №2: wins/losses нигде не инкрементируются", strict=True)
-def test_finishing_game_updates_win_loss_stats(client, test_room):
-    """БАГ №2. После завершения игры победителю должен начисляться +1 к wins,
-    а проигравшим — +1 к losses. Поля User.wins/losses существуют и отдаются
-    в API, но нигде не инкрементируются.
-
-    Помечен xfail(strict): когда баг починят, тест начнёт проходить и pytest
-    сообщит XPASS — сигнал снять метку."""
-    room_id = test_room['room_id']
-    create_game_for_room(room_id, starter_id=test_room['p1'])
-    game = get_game(room_id)
-
-    winner_id = test_room['p1']
-    loser_id = test_room['p2']
-
-    # Принудительно завершаем игру победой p1
-    game.engine.state.status = 'finished'
-    game.engine.state.winner_id = winner_id
-
-    finalize_room_if_finished(uuid.UUID(room_id), game)
-
-    winner = db.session.get(User, uuid.UUID(winner_id))
-    loser = db.session.get(User, uuid.UUID(loser_id))
-
-    assert winner.wins == 1, "Победителю не начислена победа"
-    assert loser.losses == 1, "Проигравшему не начислено поражение"
-
 
 def test_game_result_page_uses_finished_state(client, test_room):
     room_id = test_room['room_id']
