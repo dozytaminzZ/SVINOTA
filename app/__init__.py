@@ -16,6 +16,7 @@ def create_app(config_class=Config):
     login_manager.login_message = None
     migrate.init_app(app, db)
     socketio.init_app(app, cors_allowed_origins="*")
+    login_manager.init_app(app)
 
     from app import models
 

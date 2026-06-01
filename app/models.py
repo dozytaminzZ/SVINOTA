@@ -1,5 +1,6 @@
 import uuid
 from flask_login import UserMixin
+from flask_login import UserMixin
 from app.extensions import db
 
 
