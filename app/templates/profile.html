@@ -50,7 +50,7 @@
 
                 <label class="profile-field">
                     <span class="field-icon field-icon-calendar" aria-hidden="true"></span>
-                    <input type="text" name="registered_at" placeholder="Дата регистрации" aria-label="Дата регистрации" readonly>
+                    <input type="text" name="registered_at" value="{{ created_at }}" placeholder="Дата регистрации" aria-label="Дата регистрации" readonly>
                 </label>
 
                 <a class="game-btn profile-logout-btn" href="{{ url_for('auth.logout') }}">
@@ -70,6 +70,8 @@
     const avatarInput = document.getElementById('profile-avatar-input');
     const avatarButton = document.getElementById('profile-avatar-btn');
     const avatarPreview = document.getElementById('profile-avatar-preview');
+    const nameInput = document.querySelector('input[name="name"]');
+    const saveBtn = document.getElementById('profile-save-btn');
 
     avatarButton.addEventListener('click', () => {
         avatarInput.click();
@@ -85,6 +87,64 @@
 
         avatarPreview.src = URL.createObjectURL(file);
         avatarButton.classList.add('has-avatar');
+
+        const formData = new FormData();
+        formData.append('avatar', file);
+
+        fetch('/auth/profile/avatar', {
+            method: 'POST',
+            body: formData
+        })
+            .then(r => r.json())
+            .then(data => {
+                if (data.error) {
+                    alert(data.error);
+                }
+            })
+            .catch(() => {
+                alert('Ошибка при загрузке фото');
+            });
     });
+
+    async function saveNickname() {
+        const newName = nameInput.value.trim();
+        if (!newName || newName === '{{ current_user.username }}') return;
+
+        try {
+            const r = await fetch('/auth/profile/update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: newName })
+            });
+            const data = await r.json();
+            if (data.error) {
+                alert(data.error);
+                nameInput.value = '{{ current_user.username }}';
+            } else {
+                nameInput.value = data.user.username;
+                location.reload();
+            }
+        } catch {
+            alert('Ошибка при сохранении имени');
+        }
+    }
+
+    nameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            saveNickname();
+        }
+    });
+
+    nameInput.addEventListener('blur', () => {
+        saveNickname();
+    });
+
+    if (saveBtn) {
+        saveBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            saveNickname();
+        });
+    }
 </script>
 {% endblock %}

@@ -159,6 +159,35 @@ class GameEngine:
         self.state.current_player_idx = (self.state.current_player_idx + step * self.state.direction) % len(self.state.players)
         self.state.turn_drawn = False
 
+    def _remove_player(self, player_id: str):
+        player_id = str(player_id)
+        if player_id not in self.state.players:
+            return
+        idx = self.state.players.index(player_id)
+        was_current = (idx == self.state.current_player_idx)
+        self.state.players.remove(player_id)
+        self.state.hands[player_id] = []
+        if was_current:
+            if len(self.state.players) == 0:
+                return
+            self.state.current_player_idx = self.state.current_player_idx % len(self.state.players)
+        else:
+            self.state.current_player_idx = self.state.players.index(
+                self.state.players[(self.state.current_player_idx - 1) % len(self.state.players)]
+            ) if player_id == self.state.players[self.state.current_player_idx - 1] else self.state.current_player_idx
+            self.state.current_player_idx = self.state.current_player_idx % len(self.state.players)
+        self.state.svintus_deadlines.pop(player_id, None)
+        if self.state.cover_deck and player_id in self.state.cover_deck.presses:
+            self.state.cover_deck.presses.remove(player_id)
+        if len(self.state.players) == 1:
+            self.state.status = "finished"
+            self.state.winner_id = self.state.players[0]
+        if self.state.cover_deck and len(self.state.cover_deck.presses) >= len(self.state.players):
+            self._resolve_cover_deck_timeout(time.time())
+
+    def remove_player(self, player_id: str):
+        self._remove_player(player_id)
+
     def _is_playable(self, card: Card) -> bool:
         top = self._top_discard()
         current_color = self.state.current_color or top.color
@@ -277,7 +306,7 @@ class GameEngine:
             self._apply_invalid_penalty(player_id)
             raise GameRuleError("Не ваша очередь", "not_your_turn")
         if self.state.pending_draw > 0:
-            raise GameRuleError("draw penalty required", "draw_required")
+            raise GameRuleError("Тащи карты из колоды", "draw_required")
 
         hand = self.state.hands[player_id]
         card = next((c for c in hand if c.id == card_id), None)
@@ -373,7 +402,7 @@ class GameEngine:
             self._apply_invalid_penalty(player_id)
             raise GameRuleError("Не ваша очередь", "not_your_turn")
         if self.state.pending_draw > 0:
-            raise GameRuleError("draw penalty required", "draw_required")
+            raise GameRuleError("Тащи карты из колоды", "draw_required")
 
         if not self.state.turn_drawn:
             if not self.config.allow_pass_without_draw and self._player_has_playable(player_id):

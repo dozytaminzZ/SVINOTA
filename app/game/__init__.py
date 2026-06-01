@@ -25,3 +25,6 @@ class GameRoom:
 
     def cover_deck_press(self, player_id):
         return self.engine.cover_deck_press(player_id)
+
+    def remove_player(self, player_id):
+        return self.engine.remove_player(player_id)

@@ -343,6 +343,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const playerHand = document.querySelector('.player-hand');
     const directionArrow = document.querySelector('.direction-arrow');
     const svintusButton = document.querySelector('.svintus-btn');
+    const coverDeckBtn = document.querySelector('.cover-deck-btn');
     const roomId = gamePage?.dataset.roomId;
     const currentUserId = gamePage?.dataset.currentUserId;
     const resultUrl = gamePage?.dataset.resultUrl;
@@ -662,6 +663,44 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function renderCoverDeck(state) {
+        if (!coverDeckBtn) {
+            return;
+        }
+
+        const cd = state && state.cover_deck;
+
+        if (cd && cd.active) {
+            coverDeckBtn.hidden = false;
+
+            const timerSpan = coverDeckBtn.querySelector('.cover-deck-timer');
+
+            if (timerSpan) {
+                const updateTimer = () => {
+                    const left = Math.max(0, Math.ceil(cd.seconds_left));
+                    timerSpan.textContent = left > 0 ? `${left}с` : '';
+                };
+
+                updateTimer();
+
+                if (cd.seconds_left > 0) {
+                    if (coverDeckBtn._timerInterval) {
+                        clearInterval(coverDeckBtn._timerInterval);
+                    }
+
+                    coverDeckBtn._timerInterval = window.setInterval(updateTimer, 300);
+                }
+            }
+        } else {
+            coverDeckBtn.hidden = true;
+
+            if (coverDeckBtn._timerInterval) {
+                clearInterval(coverDeckBtn._timerInterval);
+                coverDeckBtn._timerInterval = null;
+            }
+        }
+    }
+
     function renderGameState(state) {
         if (!state) {
             return;
@@ -671,6 +710,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderPlayers(state.players || []);
         renderTurnStatus(state);
         renderTopDiscard(state.top_discard);
+        renderCoverDeck(state);
 
         if (Array.isArray(state.viewer_hand)) {
             renderHand(state.viewer_hand);
@@ -765,11 +805,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (!socket) {
-            postGameAction('/game/play', {
+            const result = await postGameAction('/game/play', {
                 card_id: cardId,
                 chosen_color: chosenColor
             });
-            return true;
+            return result !== null;
         }
 
         if (!roomId) {
@@ -777,13 +817,40 @@ document.addEventListener('DOMContentLoaded', () => {
             return false;
         }
 
-        socket.emit('game:play', {
-            room_id: roomId,
-            card_id: cardId,
-            chosen_color: chosenColor
-        });
+        return new Promise((resolve) => {
+            socket.emit('game:play', {
+                room_id: roomId,
+                card_id: cardId,
+                chosen_color: chosenColor
+            });
 
-        return true;
+            let handled = false;
+
+            function onSuccess() {
+                if (handled) return;
+                handled = true;
+                socket.off('game:error', onError);
+                resolve(true);
+            }
+
+            function onError(payload) {
+                if (handled) return;
+                handled = true;
+                socket.off('game:action', onSuccess);
+                resolve(false);
+            }
+
+            socket.once('game:action', onSuccess);
+            socket.once('game:error', onError);
+            // Fallback: resolve after timeout to prevent hanging
+            window.setTimeout(() => {
+                if (handled) return;
+                handled = true;
+                socket.off('game:action', onSuccess);
+                socket.off('game:error', onError);
+                resolve(false);
+            }, 5000);
+        });
     }
 
     function updateDirectionArrow(direction) {
@@ -1071,6 +1138,19 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             socket.emit('game:svintus', {
+                room_id: roomId
+            });
+        });
+    }
+
+    if (coverDeckBtn) {
+        coverDeckBtn.addEventListener('click', () => {
+            if (!socket || !roomId) {
+                console.warn('Cannot press cover deck: socket or room_id is missing');
+                return;
+            }
+
+            socket.emit('game:cover_press', {
                 room_id: roomId
             });
         });

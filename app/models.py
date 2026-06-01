@@ -14,6 +14,8 @@ class User(UserMixin, db.Model):
     wins = db.Column(db.Integer, default=0)
     losses = db.Column(db.Integer, default=0)
     is_guest = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, server_default=db.func.now(), nullable=True)
+    avatar_url = db.Column(db.String(500), nullable=True)
 
     def get_id(self):
         return str(self.id)

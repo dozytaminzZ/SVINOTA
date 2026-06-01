@@ -299,6 +299,15 @@ def _leave_current_room(room_id_raw=''):
         if remaining == 0 and room is not None:
             db.session.delete(room)
 
+        if room is not None and room.status == 'playing':
+            from app.game.registry import get_game
+            from app.game.service import finalize_room_if_finished
+
+            game = get_game(str(room.id))
+            if game is not None and user.id:
+                game.remove_player(str(user.id))
+                finalize_room_if_finished(room.id, game)
+
     db.session.flush()
     guest_logged_out = _cleanup_guest_users_if_unused(cleanup_user_ids, user.id)
     db.session.commit()
@@ -600,23 +609,59 @@ def game_table():
     if current_player is None and players:
         current_player = players[0]
 
-    opponents = [
-        player
-        for player in players
-        if current_player is None or player['user_id'] != current_player['user_id']
-    ]
+    # Determine the ordered list of players around the table based on the
+    # game's turn order, starting with the current player.
+    game = get_game(str(room.id))
+    game_player_ids = None
+
+    if game is not None:
+        game_state = game.get_state()
+        game_player_ids = [p['id'] for p in game_state.get('players', [])]
+
+    # Build a list of opponents ordered clockwise from current_player.
+    if game_player_ids and current_player:
+        # Map all players by id for quick lookup.
+        players_by_id = {player['id']: player for player in players}
+        # Get the turn-order list of ids.
+        ordered_ids = game_player_ids
+        current_id = str(current_player.get('user_id', ''))
+        # Rotate the list so current player is first.
+        try:
+            current_idx = ordered_ids.index(current_id)
+        except ValueError:
+            current_idx = 0
+        rotated_ids = ordered_ids[current_idx:] + ordered_ids[:current_idx]
+        # Remove the current player, keep only opponents in turn order.
+        opponents_ordered = [
+            players_by_id[pid]
+            for pid in rotated_ids[1:]
+            if pid in players_by_id
+        ]
+    else:
+        opponents_ordered = [
+            player
+            for player in players
+            if current_player is None or player['user_id'] != current_player['user_id']
+        ]
 
     return render_template(
         'lobby.html',
         room=room,
         current_player=current_player,
-        top_players=opponents[:3],
-        left_player=opponents[3] if len(opponents) > 3 else None,
-        right_player=opponents[4] if len(opponents) > 4 else None,
+        top_players=opponents_ordered[:3],
+        left_player=opponents_ordered[3] if len(opponents_ordered) > 3 else None,
+        right_player=opponents_ordered[4] if len(opponents_ordered) > 4 else None,
         player_names={player['id']: player['name'] for player in players},
         result_url=url_for('lobby.game_result', room_id=str(room.id)),
     )
 
+
+@lobby_bp.route('/profile', methods=['GET'])
+def profile_page():
+    from app.models import User
+    user = current_user._get_current_object() if current_user.is_authenticated else None
+    created_at = user.created_at.strftime('%d.%m.%Y') if user and user.created_at else '—'
+    return render_template('profile.html', user=user, created_at=created_at)
 
 @lobby_bp.route('/result', methods=['GET'])
 def game_result():
@@ -649,12 +694,13 @@ def game_result():
     for index, player in enumerate(ordered_players, start=1):
         player_name = players_by_id.get(player['id'], {}).get('name', 'Игрок')
         cards = player.get('hand_count', 0)
+        total_score = player.get('score', 0)
 
         results.append({
             'place': index,
             'name': player_name,
             'cards': cards,
-            'score': 0 if player['id'] == winner_id else cards,
+            'score': total_score,
         })
 
     return render_template(
