@@ -352,22 +352,60 @@ def profile_avatar():
         return _json_error('no file provided')
 
     import base64
-    import os
+    import io
 
-    allowed_extensions = {'png', 'jpg', 'jpeg'}
+    from PIL import Image, UnidentifiedImageError
+
+    allowed_extensions = {'png', 'jpg', 'jpeg', 'webp'}
     filename = file.filename or ''
     ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
 
     if ext not in allowed_extensions:
-        return _json_error('only png, jpg, jpeg allowed')
+        return _json_error('only png, jpg, jpeg, webp allowed')
 
     file_data = file.read()
 
     if len(file_data) > 5 * 1024 * 1024:
         return _json_error('file too large')
 
-    b64 = base64.b64encode(file_data).decode('utf-8')
-    data_url = f"data:image/{ext};base64,{b64}"
+    # Нормализация: открываем, проверяем что это изображение,
+    # ресайзим в 200x200 px (crop до квадрата), конвертируем в JPEG
+    try:
+        img = Image.open(io.BytesIO(file_data))
+        img.verify()
+    except (UnidentifiedImageError, Exception):
+        return _json_error('invalid image file')
+
+    try:
+        img = Image.open(io.BytesIO(file_data))
+        if img.mode in ('RGBA', 'P', 'LA'):
+            img = img.convert('RGBA')
+        else:
+            img = img.convert('RGB')
+
+        # Кроп до квадрата (по меньшей стороне)
+        w, h = img.size
+        size = min(w, h)
+        left = (w - size) // 2
+        top = (h - size) // 2
+        img = img.crop((left, top, left + size, top + size))
+
+        # Ресайз до 200x200
+        img = img.resize((200, 200), Image.LANCZOS)
+
+        # Сохраняем в JPEG в буфер
+        buf = io.BytesIO()
+        if img.mode == 'RGBA':
+            img = img.convert('RGB')
+        img.save(buf, format='JPEG', quality=85)
+        buf.seek(0)
+
+        normalized_data = buf.getvalue()
+    except Exception:
+        return _json_error('failed to process image')
+
+    b64 = base64.b64encode(normalized_data).decode('utf-8')
+    data_url = "data:image/jpeg;base64," + b64
 
     current_user.avatar_url = data_url
     db.session.commit()

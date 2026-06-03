@@ -77,5 +77,9 @@ def create_app(config_class=Config):
         if not current_user.is_authenticated or getattr(current_user, 'is_guest', False):
             return redirect(url_for('auth.index'))
 
-        return render_template('profile.html')
+        stats = {
+            'wins': getattr(current_user, 'wins', 0) or 0,
+            'losses': getattr(current_user, 'losses', 0) or 0,
+        }
+        return render_template('profile.html', stats=stats)
     return app

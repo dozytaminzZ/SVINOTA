@@ -1,8 +1,9 @@
-from flask import request
+from flask import request, session
 from flask_login import current_user
 from flask_socketio import emit, join_room, leave_room
 
 from app.game.engine import GameRuleError
+from app.game.registry import get_game
 from app.game.service import (
     GameServiceError,
     create_game_for_room,
@@ -14,6 +15,9 @@ from app.game.service import (
 
 
 def register_game_socket_handlers(socketio):
+    # Маппинг request.sid -> room_id для автоматического удаления при дисконнекте
+    _active_rooms = {}
+
     def emit_error(message, code="error"):
         emit("game:error", {"error": message, "code": code}, to=request.sid)
 
@@ -23,6 +27,20 @@ def register_game_socket_handlers(socketio):
             return False
         return True
 
+    def _remove_player_from_game(room_id, user_id):
+        """Удаляет игрока из движка игры и рассылает обновлённое состояние."""
+        try:
+            game = get_game(str(room_id))
+            if game is None:
+                return
+            game.remove_player(str(user_id))
+            finalize_room_if_finished(room_id, game)
+            public_state = game.get_state()
+            emit("game:state", public_state, to=str(room_id))
+            emit("game:removed_player", {"player_id": str(user_id)}, to=str(room_id))
+        except Exception:
+            pass
+
     @socketio.on("game:join")
     def handle_join(data):
         if not require_auth():
@@ -31,9 +49,16 @@ def register_game_socket_handlers(socketio):
             room_id = parse_room_id((data or {}).get("room_id"))
             get_membership(room_id, current_user.id)
             join_room(str(room_id))
+            _active_rooms[request.sid] = room_id
             emit("game:joined", {"room_id": str(room_id)}, to=request.sid)
         except (GameServiceError, GameRuleError) as exc:
             emit_error(str(exc), getattr(exc, "code", "error"))
+
+    @socketio.on("disconnect")
+    def handle_disconnect():
+        room_id = _active_rooms.pop(request.sid, None)
+        if room_id is not None and current_user.is_authenticated:
+            _remove_player_from_game(room_id, current_user.id)
 
     @socketio.on("game:leave")
     def handle_leave(data):
@@ -41,7 +66,10 @@ def register_game_socket_handlers(socketio):
             return
         try:
             room_id = parse_room_id((data or {}).get("room_id"))
+            _active_rooms.pop(request.sid, None)
             leave_room(str(room_id))
+            if current_user.is_authenticated:
+                _remove_player_from_game(room_id, current_user.id)
             emit("game:left", {"room_id": str(room_id)}, to=request.sid)
         except (GameServiceError, GameRuleError) as exc:
             emit_error(str(exc), getattr(exc, "code", "error"))

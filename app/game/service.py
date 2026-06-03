@@ -88,5 +88,28 @@ def finalize_room_if_finished(room_id: uuid.UUID, game):
     room = db.session.get(Room, room_id)
     if room is None:
         return
+    if room.status == "finished":
+        return
     room.status = "finished"
+
+    winner_id = game.engine.state.winner_id
+    if winner_id:
+        try:
+            winner_uuid = uuid.UUID(winner_id)
+        except ValueError:
+            winner_uuid = None
+
+        if winner_uuid is not None:
+            memberships = RoomPlayer.query.filter_by(room_id=room_id).all()
+            from app.models import User
+
+            for member in memberships:
+                user = db.session.get(User, member.user_id)
+                if user is None or getattr(user, 'is_guest', False):
+                    continue
+                if member.user_id == winner_uuid:
+                    user.wins = (user.wins or 0) + 1
+                else:
+                    user.losses = (user.losses or 0) + 1
+
     db.session.commit()
