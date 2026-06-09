@@ -106,4 +106,28 @@ def finalize_room_if_finished(room_id: uuid.UUID, game):
     if room is None:
         return
     room.status = "finished"
+
+    # Обновляем статистику побед/поражений игроков.
+    winner_id = game.engine.state.winner_id
+    if winner_id is not None:
+        try:
+            winner_uuid = uuid.UUID(str(winner_id))
+            winner = db.session.get(User, winner_uuid)
+            if winner and not winner.is_guest:
+                winner.wins = (winner.wins or 0) + 1
+        except ValueError:
+            pass
+
+    # Всем оставшимся игрокам (кроме победителя) — поражение.
+    for pid in game.engine.state.players:
+        if str(pid) == str(winner_id):
+            continue
+        try:
+            player_uuid = uuid.UUID(str(pid))
+            player = db.session.get(User, player_uuid)
+            if player and not player.is_guest:
+                player.losses = (player.losses or 0) + 1
+        except ValueError:
+            pass
+
     db.session.commit()

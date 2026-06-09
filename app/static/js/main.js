@@ -395,6 +395,14 @@ document.addEventListener('DOMContentLoaded', () => {
             console.log('Joined game room:', payload);
         });
 
+        // Периодический опрос состояния — чтобы сервер мог обнаружить
+        // неактивных игроков (таймаут 60 с) даже если никто не ходит.
+        window.setInterval(() => {
+            if (socket && roomId) {
+                socket.emit('game:state', { room_id: roomId });
+            }
+        }, 5000);
+
         socket.on('game:error', (payload) => {
             console.error('Game error:', payload);
             showGameError(payload?.error || 'Действие сейчас нельзя выполнить');
@@ -429,6 +437,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (leftId) {
                 markPlayerLeft(leftId);
+            }
+
+            if (payload?.reason === 'inactivity') {
+                const name = getPlayerName(leftId);
+                showGameNotice(`${name} выбыл по таймауту`, { duration: 3200 });
             }
 
             // Запросим свежее состояние, чтобы обновить чей ход и счётчики.
@@ -1089,7 +1102,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const normalizedDirection = Number(direction) === -1 ? -1 : 1;
-        const isCounterClockwise = normalizedDirection === -1;
+        // direction=1 → индексы растут → визуально ход идёт против часовой (↺)
+        // direction=-1 → индексы убывают → визуально ход идёт по часовой (↻)
+        const isCounterClockwise = normalizedDirection === 1;
 
         directionArrow.textContent = isCounterClockwise ? '↺' : '↻';
         directionArrow.dataset.direction = String(normalizedDirection);
