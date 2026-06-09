@@ -32,3 +32,6 @@ logs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Claude Code служебные заметки
+memory/
