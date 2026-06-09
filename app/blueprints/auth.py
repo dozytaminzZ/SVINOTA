@@ -44,6 +44,8 @@ def _user_payload(user):
     return {
         'id': str(user.id),
         'username': user.username,
+        'display_name': user.display_name,
+        'display_label': user.display_label,
         'email': user.email,
         'is_guest': user.is_guest,
         'wins': user.wins,
@@ -309,23 +311,23 @@ def profile_update():
         return _json_error('authentication required', 401)
 
     data = _get_request_data()
-    new_username = (data.get('username') or '').strip()
+    # Никнейм (display_name) — отображаемое имя, редактируется свободно.
+    # Принимаем как 'display_name', так и legacy-ключ 'username' от старого фронта.
+    new_display = (data.get('display_name') or data.get('username') or '').strip()
     new_email = (data.get('email') or '').strip() or None
 
-    if new_username:
-        if len(new_username) > 50:
-            return _json_error('username too long')
-        existing = User.query.filter_by(username=new_username).first()
-        if existing is not None and str(existing.id) != str(current_user.id):
-            return _json_error('username already exists')
+    if new_display:
+        if len(new_display) > 50:
+            return _json_error('display name too long')
 
     if new_email:
         existing_email = User.query.filter_by(email=new_email).first()
         if existing_email is not None and str(existing_email.id) != str(current_user.id):
             return _json_error('email already exists')
 
-    if new_username:
-        current_user.username = new_username
+    if new_display:
+        # Пустая строка снимает ник и возвращает показ логина.
+        current_user.display_name = new_display
 
     if new_email:
         current_user.email = new_email

@@ -1,9 +1,9 @@
 from app.game.engine import GameConfig, GameEngine, GameRuleError
 
 class GameRoom:
-    def __init__(self, room_id, player_ids, config=None, seed=None):
+    def __init__(self, room_id, player_ids, config=None, seed=None, player_names=None):
         self.room_id = str(room_id)
-        self.engine = GameEngine(player_ids, config=config, seed=seed)
+        self.engine = GameEngine(player_ids, config=config, seed=seed, player_names=player_names)
 
     def start_game(self):
         return self.engine.get_public_state()

@@ -10,7 +10,8 @@ class User(UserMixin, db.Model):
     id = db.Column(db.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email = db.Column(db.String(255), unique=True, nullable=True) # None для гостевых аккаунтов
     password_hash = db.Column(db.String(255), nullable=True)
-    username = db.Column(db.String(50), unique=True, nullable=False)
+    username = db.Column(db.String(50), unique=True, nullable=False) # логин, неизменяемый
+    display_name = db.Column(db.String(50), nullable=True) # отображаемый ник, редактируемый
     wins = db.Column(db.Integer, default=0)
     losses = db.Column(db.Integer, default=0)
     is_guest = db.Column(db.Boolean, default=False, nullable=False)
@@ -19,6 +20,11 @@ class User(UserMixin, db.Model):
 
     def get_id(self):
         return str(self.id)
+
+    @property
+    def display_label(self):
+        """Имя для показа в UI: ник, если задан, иначе логин."""
+        return self.display_name or self.username
 
 
 class Room(db.Model):

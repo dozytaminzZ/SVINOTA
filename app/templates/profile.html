@@ -26,8 +26,9 @@
                 aria-label="Загрузить фото профиля"
             >
 
-            <button class="profile-photo-btn" id="profile-avatar-btn" type="button">
-                <img class="profile-avatar-preview" id="profile-avatar-preview" alt="">
+            <button class="profile-photo-btn{% if current_user.avatar_url %} has-avatar{% endif %}" id="profile-avatar-btn" type="button">
+                <img class="profile-avatar-preview" id="profile-avatar-preview" alt=""
+                     src="{{ current_user.avatar_url or '' }}">
                 <span class="profile-photo-icon" aria-hidden="true"></span>
                 <span class="profile-photo-text">Загрузить<br>фото</span>
                 <span class="profile-upload-icon" aria-hidden="true"></span>
@@ -36,7 +37,7 @@
             <div class="profile-fields">
                 <label class="profile-field">
                     <span class="field-icon field-icon-user" aria-hidden="true"></span>
-                    <input type="text" name="name" value="{{ current_user.username }}" placeholder="Имя" aria-label="Имя">
+                    <input type="text" name="name" value="{{ current_user.display_label }}" placeholder="Никнейм" aria-label="Никнейм">
                     <svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M14 4l6 6L9 21H3v-6L14 4z"></path>
                         <path d="M12 6l6 6"></path>
@@ -45,7 +46,7 @@
 
                 <label class="profile-field">
                     <span class="field-icon field-icon-user" aria-hidden="true"></span>
-                    <input type="text" name="login" value="{{ current_user.username }}" placeholder="Логин" aria-label="Логин">
+                    <input type="text" name="login" value="{{ current_user.username }}" placeholder="Логин" aria-label="Логин" readonly>
                 </label>
 
                 <label class="profile-field">
@@ -106,22 +107,24 @@
             });
     });
 
+    const currentDisplayLabel = {{ current_user.display_label | tojson }};
+
     async function saveNickname() {
         const newName = nameInput.value.trim();
-        if (!newName || newName === '{{ current_user.username }}') return;
+        if (!newName || newName === currentDisplayLabel) return;
 
         try {
             const r = await fetch('/auth/profile/update', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username: newName })
+                body: JSON.stringify({ display_name: newName })
             });
             const data = await r.json();
             if (data.error) {
                 alert(data.error);
-                nameInput.value = '{{ current_user.username }}';
+                nameInput.value = currentDisplayLabel;
             } else {
-                nameInput.value = data.user.username;
+                nameInput.value = data.user.display_label;
                 location.reload();
             }
         } catch {

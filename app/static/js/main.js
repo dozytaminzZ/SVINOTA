@@ -344,6 +344,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const directionArrow = document.querySelector('.direction-arrow');
     const svintusButton = document.querySelector('.svintus-btn');
     const coverDeckBtn = document.querySelector('.cover-deck-btn');
+    const gameNotice = document.getElementById('game-notice');
+    const colorIndicator = document.querySelector('.current-color-indicator');
+    let gameNoticeTimer = null;
     const roomId = gamePage?.dataset.roomId;
     const currentUserId = gamePage?.dataset.currentUserId;
     const resultUrl = gamePage?.dataset.resultUrl;
@@ -361,7 +364,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let socket = null;
     let isDrawingCard = false;
-    let playedCardIndex = 0;
+    let lastWildDiscardId = null;
+    let lastCoverPenaltyId = null;
+
+    const COLOR_LABELS = {
+        red: 'Красный',
+        yellow: 'Жёлтый',
+        green: 'Зелёный',
+        blue: 'Синий'
+    };
+    const COLOR_HEX = {
+        red: '#d64545',
+        yellow: '#e8b23a',
+        green: '#4fa45a',
+        blue: '#4a78c2'
+    };
 
     if (window.io && gamePage && roomId) {
         socket = io();
@@ -406,6 +423,28 @@ document.addEventListener('DOMContentLoaded', () => {
                 карта летит от аватара другого игрока к play-zone.
             */
         });
+
+        socket.on('game:removed_player', (payload) => {
+            const leftId = payload?.player_id;
+
+            if (leftId) {
+                markPlayerLeft(leftId);
+            }
+
+            // Запросим свежее состояние, чтобы обновить чей ход и счётчики.
+            requestGameState();
+        });
+    }
+
+    function markPlayerLeft(playerId) {
+        const seat = document.querySelector(`[data-player-id="${playerId}"]`);
+
+        if (!seat || seat.classList.contains('you-badge')) {
+            return;
+        }
+
+        seat.classList.add('player-left');
+        seat.classList.remove('active-player');
     }
 
     function rectsIntersect(a, b) {
@@ -517,8 +556,56 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 1800);
     }
 
+    // Большое заметное уведомление по центру экрана.
+    // sticky=true — держим, пока его явно не скроют (для «Тащи карты»).
+    function showGameNotice(message, { sticky = false, duration = 2600 } = {}) {
+        if (!gameNotice) {
+            return;
+        }
+
+        const textEl = gameNotice.querySelector('.game-notice-text');
+
+        if (textEl) {
+            textEl.textContent = message;
+        }
+
+        gameNotice.hidden = false;
+        gameNotice.classList.add('is-visible');
+
+        if (gameNoticeTimer) {
+            clearTimeout(gameNoticeTimer);
+            gameNoticeTimer = null;
+        }
+
+        if (!sticky) {
+            gameNoticeTimer = window.setTimeout(hideGameNotice, duration);
+        }
+    }
+
+    function hideGameNotice() {
+        if (!gameNotice) {
+            return;
+        }
+
+        gameNotice.classList.remove('is-visible');
+        gameNotice.hidden = true;
+
+        if (gameNoticeTimer) {
+            clearTimeout(gameNoticeTimer);
+            gameNoticeTimer = null;
+        }
+    }
+
     function getPlayerName(playerId) {
         return playerNames[playerId] || 'Игрок';
+    }
+
+    function updatePlayerNamesFromState(state) {
+        (state.players || []).forEach((player) => {
+            if (player.id && player.name) {
+                playerNames[player.id] = player.name;
+            }
+        });
     }
 
     function getCardAssetValue(card) {
@@ -622,6 +709,19 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderPlayers(players = []) {
+        // Игроки, всё ещё присутствующие в партии.
+        const activeIds = new Set(players.map((player) => String(player.id)));
+
+        // Помечаем сиденья оппонентов, которых больше нет в партии (вышли).
+        document.querySelectorAll('.player-seat[data-player-id], .side-player[data-player-id]').forEach((seat) => {
+            const seatId = String(seat.dataset.playerId || '');
+
+            if (seatId && !activeIds.has(seatId)) {
+                seat.classList.add('player-left');
+                seat.classList.remove('active-player');
+            }
+        });
+
         players.forEach((player) => {
             const seat = document.querySelector(`[data-player-id="${player.id}"]`);
 
@@ -629,12 +729,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
+            seat.classList.remove('player-left');
             seat.classList.toggle('active-player', Boolean(player.is_current));
 
             const counter = seat.querySelector('.player-badge span, .side-badge span');
 
             if (counter) {
                 counter.textContent = `${player.hand_count} карт`;
+            }
+
+            if (player.name) {
+                const nameEl = seat.querySelector('.player-badge strong, .side-badge strong');
+
+                if (nameEl) {
+                    nameEl.textContent = player.name;
+                }
             }
 
             seat.querySelectorAll('.opponent-hand, .side-hand').forEach((hand) => {
@@ -659,7 +768,100 @@ document.addEventListener('DOMContentLoaded', () => {
         const turnStrong = document.querySelector('.turn-status strong');
 
         if (turnStrong) {
-            turnStrong.textContent = getPlayerName(state.current_player_id);
+            turnStrong.textContent = state.current_player_name || getPlayerName(state.current_player_id);
+        }
+
+        // Подсветка собственного хода: бейдж «Вы» и зона руки.
+        const youBadge = document.querySelector('.you-badge');
+        const isMyTurn = currentUserId && String(state.current_player_id) === String(currentUserId);
+
+        if (youBadge) {
+            youBadge.classList.toggle('active-player', Boolean(isMyTurn));
+        }
+
+        if (gamePage) {
+            gamePage.classList.toggle('is-my-turn', Boolean(isMyTurn));
+        }
+    }
+
+    function renderDrawNotice(state) {
+        const pending = Number(state.pending_draw || 0);
+        const isMyTurn = currentUserId && String(state.current_player_id) === String(currentUserId);
+
+        // Показываем крупное уведомление только тому игроку, который обязан
+        // взять карты из колоды прямо сейчас.
+        if (pending > 0 && isMyTurn) {
+            showGameNotice(`Тащи карты из колоды (${pending})`, { sticky: true });
+        } else if (gameNotice && gameNotice.dataset.kind === 'draw') {
+            hideGameNotice();
+        }
+
+        if (gameNotice) {
+            gameNotice.dataset.kind = (pending > 0 && isMyTurn) ? 'draw' : '';
+        }
+    }
+
+    function renderCoverPenalty(state) {
+        const penalty = state.cover_penalty;
+
+        if (!penalty || !penalty.id || penalty.id === lastCoverPenaltyId) {
+            return;
+        }
+
+        lastCoverPenaltyId = penalty.id;
+
+        const count = Number(penalty.count || 0);
+        const ids = (penalty.player_ids || []).map(String);
+        const iAmPenalized = currentUserId && ids.includes(String(currentUserId));
+
+        if (count <= 0) {
+            return;
+        }
+
+        if (iAmPenalized) {
+            showGameNotice(`Не успел с Хлопкопытом! Бери ${count} карты`, { duration: 3200 });
+        } else {
+            const names = (penalty.player_names || []).join(', ') || 'Игрок';
+            showGameNotice(`${names} проиграл Хлопкопыт и берёт ${count} карты`, { duration: 3000 });
+        }
+    }
+
+    function renderCurrentColor(state) {
+        const color = state.current_color;
+        const top = state.top_discard;
+
+        // Постоянный индикатор текущего цвета внизу стола.
+        if (colorIndicator && color) {
+            const dot = colorIndicator.querySelector('.current-color-dot');
+            const label = colorIndicator.querySelector('.current-color-label');
+
+            if (dot) {
+                dot.style.background = COLOR_HEX[color] || '#999';
+            }
+
+            if (label) {
+                label.textContent = COLOR_LABELS[color] || color;
+            }
+
+            colorIndicator.hidden = false;
+        }
+
+        // Если сверху лежит чёрная карта (Полисвин/wild), значит цвет выбрал
+        // игрок. Показываем следующему ходящему крупное уведомление о выборе.
+        const isWildTop = top && (top.type === 'wild' || top.type === 'wild_draw4');
+
+        if (isWildTop && top.id && top.id !== lastWildDiscardId) {
+            lastWildDiscardId = top.id;
+
+            const colorName = COLOR_LABELS[color] || color || '';
+
+            if (colorName) {
+                showGameNotice(`Выбран цвет: ${colorName}`, { duration: 2800 });
+            }
+        }
+
+        if (!isWildTop) {
+            lastWildDiscardId = null;
         }
     }
 
@@ -706,11 +908,15 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        updatePlayerNamesFromState(state);
         updateDirectionArrow(state.direction);
         renderPlayers(state.players || []);
         renderTurnStatus(state);
         renderTopDiscard(state.top_discard);
         renderCoverDeck(state);
+        renderCoverPenalty(state);
+        renderDrawNotice(state);
+        renderCurrentColor(state);
 
         if (Array.isArray(state.viewer_hand)) {
             renderHand(state.viewer_hand);
@@ -871,29 +1077,6 @@ document.addEventListener('DOMContentLoaded', () => {
         card.remove();
         updateHandLayout();
         updateYouCardsCount();
-    }
-
-    function placeCardOnTable(card) {
-        const target = document.querySelector('.play-slot');
-
-        if (!target) {
-            return;
-        }
-
-        const tableCard = card.cloneNode(true);
-        const position = Math.floor(Math.random() * 5) + 1;
-
-        playedCardIndex += 1;
-
-        tableCard.classList.remove('play-card', 'is-selected', 'is-origin-hidden');
-        tableCard.classList.add('table-played-card', `table-played-card-${position}`);
-        tableCard.removeAttribute('style');
-        tableCard.removeAttribute('data-drag-ready');
-        tableCard.disabled = true;
-        tableCard.style.zIndex = String(playedCardIndex);
-
-        target.classList.add('has-card');
-        target.appendChild(tableCard);
     }
 
     function updateHandLayout() {
@@ -1074,6 +1257,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 playZone.classList.remove('is-drop-target');
 
                 if (isOverDiscard) {
+                    // Сначала дожидаемся ответа сервера. Анимацию «карта легла
+                    // на стол» проигрываем ТОЛЬКО при подтверждённом ходе,
+                    // иначе невалидная карта возвращается в руку.
                     const isSent = await emitPlayCard(card);
 
                     if (!isSent) {
@@ -1081,8 +1267,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         return;
                     }
 
+                    // Ход принят сервером. Доводим карту до стола и убираем
+                    // оригинал; авторитетный game:state затем перерисует руку
+                    // и верхнюю карту кона.
                     await animateGhostToPlayZone(ghost);
-                    placeCardOnTable(card);
                     removePlayedCard(card);
                     return;
                 }

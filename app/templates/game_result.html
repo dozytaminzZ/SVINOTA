@@ -27,7 +27,7 @@
                 <div class="results-winner-avatar-wrap">
                     <img
                         class="results-winner-avatar"
-                        src="{{ url_for('static', filename='img/logo.png') }}"
+                        src="{{ winner_avatar or url_for('static', filename='img/logo.png') }}"
                         alt="Победитель"
                     >
                     <span class="results-winner-crown">👑</span>
@@ -71,7 +71,7 @@
                         <div class="results-player-avatar-wrap {% if player.place == 1 %}gold{% endif %}">
                             <img
                                 class="results-player-avatar"
-                                src="{{ url_for('static', filename='img/logo.png') }}"
+                                src="{{ player.avatar_url or url_for('static', filename='img/logo.png') }}"
                                 alt="{{ player.name }}"
                             >
                         </div>

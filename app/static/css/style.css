@@ -1810,6 +1810,48 @@ a {
         0 0 24px rgba(240, 112, 90, 0.52);
 }
 
+.you-badge.active-player {
+    border-color: #f09b79;
+    box-shadow:
+        0 0 0 2px rgba(240, 155, 121, 0.32),
+        0 0 26px rgba(240, 112, 90, 0.6);
+}
+
+/* Игрок, покинувший партию: затемняем и перечёркиваем красным крестом. */
+.player-seat.player-left,
+.side-player.player-left {
+    position: relative;
+    opacity: 0.4;
+    filter: grayscale(0.8);
+}
+
+.player-seat.player-left::after,
+.side-player.player-left::after {
+    content: "✕";
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    color: #ff4d4d;
+    font-size: 64px;
+    font-weight: 900;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+    pointer-events: none;
+}
+
+.player-seat.player-left .opponent-hand,
+.side-player.player-left .side-hand {
+    visibility: hidden;
+}
+
+.you-badge.active-player strong {
+    color: #ffd9b8;
+}
+
 .player-hand {
     position: absolute;
     left: 50%;
@@ -1942,6 +1984,53 @@ a {
     text-align: center;
     transform: translateX(-50%);
     box-shadow: 0 12px 24px rgba(0, 0, 0, 0.3);
+}
+
+/* Крупное центральное уведомление (взять карты, выбранный цвет и т.п.). */
+.game-notice {
+    position: absolute;
+    left: 50%;
+    top: 38%;
+    z-index: 90;
+
+    display: flex;
+    align-items: center;
+    gap: 16px;
+
+    max-width: 80%;
+    padding: 22px 38px;
+
+    background: rgba(48, 20, 18, 0.95);
+    border: 2px solid #f0894f;
+    border-radius: 20px;
+    box-shadow:
+        0 0 0 4px rgba(240, 137, 79, 0.18),
+        0 18px 44px rgba(0, 0, 0, 0.5);
+
+    color: #ffe6cf;
+    font-size: 30px;
+    font-weight: 800;
+    text-align: center;
+    letter-spacing: 0.3px;
+
+    transform: translate(-50%, -50%) scale(0.92);
+    opacity: 0;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+    pointer-events: none;
+}
+
+.game-notice[hidden] {
+    display: none;
+}
+
+.game-notice.is-visible {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+}
+
+.game-notice-icon::before {
+    content: "🃏";
+    font-size: 34px;
 }
 
 .color-choice-overlay {
@@ -2197,14 +2286,14 @@ a {
    ========================= */
 
 .deck-zone {
-    /* Расширяем кликабельную зону на всю площадь */
+    /* Расширяем кликабельную зону на всю площадь, включая подпись снизу */
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
 
-    /* padding для увеличения кликабельной зоны */
-    padding: 12px 12px 0 12px;
+    /* Равномерный padding со всех сторон увеличивает зону клика */
+    padding: 14px;
     min-width: 120px;
     min-height: 140px;
 
@@ -2215,9 +2304,10 @@ a {
 .deck-zone::before {
     content: "";
     position: absolute;
-    inset: 0;
+    /* Перекрываем всю зону с запасом снизу, чтобы клик у нижнего края
+       колоды и под подписью гарантированно срабатывал. */
+    inset: -8px -8px -16px -8px;
 
-    /* Прозрачный псевдоэлемент для гарантии кликабельности всей зоны */
     z-index: 1;
     pointer-events: auto;
 }
