@@ -16,7 +16,8 @@ class User(UserMixin, db.Model):
     losses = db.Column(db.Integer, default=0)
     is_guest = db.Column(db.Boolean, default=False, nullable=False)
     created_at = db.Column(db.DateTime, server_default=db.func.now(), nullable=True)
-    avatar_url = db.Column(db.String(500), nullable=True)
+    # TEXT, т.к. аватар хранится как base64 data-URL и не влезает в VARCHAR(500).
+    avatar_url = db.Column(db.Text, nullable=True)
 
     def get_id(self):
         return str(self.id)
