@@ -39,6 +39,7 @@ class GameConfig:
     penalty_svintus: int = 2
     penalty_cover_deck: int = 2
     allow_pass_without_draw: bool = False
+    turn_inactivity_timeout_sec: int = 60
 
 @dataclass
 class CoverDeckEvent:
@@ -67,6 +68,10 @@ class GameState:
     # Кто и сколько карт получил за последний проигранный Хлопкопыт.
     # Отдаётся в state один раз и затем сбрасывается.
     last_cover_penalty: Optional[dict] = None
+    # Timestamp начала текущего хода — для таймаута неактивности.
+    turn_started_at: float = 0.0
+    # Список ID игроков, удалённых по таймауту с момента последнего get_public_state.
+    timed_out_players: List[str] = field(default_factory=list)
 
 class GameRuleError(Exception):
     def __init__(self, message: str, code: str = "invalid_action"):
@@ -121,7 +126,8 @@ class GameEngine:
             discard=discard,
             current_player_idx=self._rng.randrange(len(players)),
             direction=1,
-            current_color=current_color
+            current_color=current_color,
+            turn_started_at=time.time()
         )
 
     def _build_deck(self) -> List[Card]:
@@ -182,6 +188,7 @@ class GameEngine:
         step = 1 + (1 if skip_next else 0)
         self.state.current_player_idx = (self.state.current_player_idx + step * self.state.direction) % len(self.state.players)
         self.state.turn_drawn = False
+        self.state.turn_started_at = time.time()
 
     def _remove_player(self, player_id: str):
         player_id = str(player_id)
@@ -247,6 +254,22 @@ class GameEngine:
 
     def _check_timeouts(self):
         now = time.time()
+
+        # --- Таймаут неактивности текущего игрока ---
+        if (
+            self.state.status == "playing"
+            and self.config.turn_inactivity_timeout_sec > 0
+            and self.state.turn_started_at > 0
+            and not self.state.cover_deck
+        ):
+            elapsed = now - self.state.turn_started_at
+            if elapsed >= self.config.turn_inactivity_timeout_sec:
+                victim_id = self._current_player_id()
+                if victim_id is not None:
+                    self._remove_player(victim_id)
+                    self.state.timed_out_players.append(victim_id)
+
+        # --- Свинтус-таймеры ---
         overdue = [pid for pid, deadline in self.state.svintus_deadlines.items() if now >= deadline]
         for pid in overdue:
             self._draw_to_player(pid, self.config.penalty_svintus)
@@ -349,6 +372,10 @@ class GameEngine:
                 "count": penalty.get("count", 0),
             }
 
+        # Игроки, удалённые по таймауту неактивности — отдаём один раз и сбрасываем.
+        timed_out = list(self.state.timed_out_players)
+        self.state.timed_out_players.clear()
+
         payload = {
             "game_id": self.state.game_id,
             "status": self.state.status,
@@ -365,7 +392,8 @@ class GameEngine:
             "pending_draw": self.state.pending_draw,
             "svintus": svintus,
             "cover_deck": cover_deck,
-            "cover_penalty": cover_penalty
+            "cover_penalty": cover_penalty,
+            "timed_out_players": timed_out,
         }
 
         if viewer_id is not None:

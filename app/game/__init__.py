@@ -28,3 +28,8 @@ class GameRoom:
 
     def remove_player(self, player_id):
         return self.engine.remove_player(player_id)
+
+    def pop_timed_out_players(self, state):
+        """Извлечь из state список ID игроков, удалённых по таймауту неактивности.
+        Вызывается после get_state() — движок уже очистил список."""
+        return state.pop("timed_out_players", [])

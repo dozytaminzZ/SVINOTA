@@ -1,7 +1,10 @@
+import uuid
+
 from flask import request
 from flask_login import current_user
 from flask_socketio import emit, join_room, leave_room
 
+from app.extensions import db
 from app.game.engine import GameRuleError
 from app.game.service import (
     GameServiceError,
@@ -11,6 +14,47 @@ from app.game.service import (
     get_membership,
     parse_room_id
 )
+from app.models import RoomPlayer, User
+
+
+def _handle_timed_out_players(room_id, game, state, socketio):
+    """Обработать игроков, удалённых из движка по таймауту неактивности:
+    удалить их из RoomPlayer в БД, начислить поражение, оповестить комнату."""
+    timed_out = game.pop_timed_out_players(state)
+    if not timed_out:
+        return
+
+    for player_id_str in timed_out:
+        try:
+            player_uuid = uuid.UUID(player_id_str)
+        except ValueError:
+            continue
+
+        # Начисляем поражение
+        user = db.session.get(User, player_uuid)
+        if user and not user.is_guest:
+            user.losses = (user.losses or 0) + 1
+
+        # Удаляем из комнаты
+        membership = RoomPlayer.query.filter_by(
+            room_id=room_id, user_id=player_uuid
+        ).first()
+        if membership is not None:
+            db.session.delete(membership)
+
+        emit("game:removed_player", {
+            "player_id": player_id_str,
+            "reason": "inactivity"
+        }, to=str(room_id))
+
+    db.session.commit()
+
+    # Проверяем, не закончилась ли игра после удаления
+    finalize_room_if_finished(room_id, game)
+
+    # Шлём обновлённое состояние всем
+    public_state = game.get_state()
+    emit("game:state", public_state, to=str(room_id))
 
 
 def register_game_socket_handlers(socketio):
@@ -54,7 +98,9 @@ def register_game_socket_handlers(socketio):
             room_id = parse_room_id((data or {}).get("room_id"))
             get_membership(room_id, current_user.id)
             game = get_game_or_error(room_id)
-            emit("game:state", game.get_state(viewer_id=current_user.id), to=request.sid)
+            state = game.get_state(viewer_id=current_user.id)
+            _handle_timed_out_players(room_id, game, state, socketio)
+            emit("game:state", state, to=request.sid)
         except (GameServiceError, GameRuleError) as exc:
             emit_error(str(exc), getattr(exc, "code", "error"))
 
@@ -94,6 +140,7 @@ def register_game_socket_handlers(socketio):
 
             public_state = game.get_state()
             private_state = game.get_state(viewer_id=current_user.id)
+            _handle_timed_out_players(room_id, game, public_state, socketio)
             emit("game:action", {"result": result}, to=request.sid)
             emit("game:state", public_state, to=str(room_id))
             emit("game:state", private_state, to=request.sid)
@@ -114,6 +161,7 @@ def register_game_socket_handlers(socketio):
 
             public_state = game.get_state()
             private_state = game.get_state(viewer_id=current_user.id)
+            _handle_timed_out_players(room_id, game, public_state, socketio)
             emit("game:action", {"result": result}, to=request.sid)
             emit("game:state", public_state, to=str(room_id))
             emit("game:state", private_state, to=request.sid)
@@ -134,6 +182,7 @@ def register_game_socket_handlers(socketio):
 
             public_state = game.get_state()
             private_state = game.get_state(viewer_id=current_user.id)
+            _handle_timed_out_players(room_id, game, public_state, socketio)
             emit("game:action", {"result": result}, to=request.sid)
             emit("game:state", public_state, to=str(room_id))
             emit("game:state", private_state, to=request.sid)
@@ -154,6 +203,7 @@ def register_game_socket_handlers(socketio):
 
             public_state = game.get_state()
             private_state = game.get_state(viewer_id=current_user.id)
+            _handle_timed_out_players(room_id, game, public_state, socketio)
             emit("game:action", {"result": result}, to=request.sid)
             emit("game:state", public_state, to=str(room_id))
             emit("game:state", private_state, to=request.sid)
@@ -174,6 +224,7 @@ def register_game_socket_handlers(socketio):
 
             public_state = game.get_state()
             private_state = game.get_state(viewer_id=current_user.id)
+            _handle_timed_out_players(room_id, game, public_state, socketio)
             emit("game:action", {"result": result}, to=request.sid)
             emit("game:state", public_state, to=str(room_id))
             emit("game:state", private_state, to=request.sid)

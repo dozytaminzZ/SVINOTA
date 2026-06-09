@@ -50,8 +50,13 @@
                 </label>
 
                 <label class="profile-field">
-                    <span class="field-icon field-icon-calendar" aria-hidden="true"></span>
-                    <input type="text" name="registered_at" value="{{ created_at }}" placeholder="Дата регистрации" aria-label="Дата регистрации" readonly>
+                    <span class="field-icon field-icon-trophy" aria-hidden="true"></span>
+                    <input type="text" name="wins" value="Победы: {{ current_user.wins or 0 }}" placeholder="Победы" aria-label="Победы" readonly>
+                </label>
+
+                <label class="profile-field">
+                    <span class="field-icon field-icon-loss" aria-hidden="true"></span>
+                    <input type="text" name="losses" value="Поражения: {{ current_user.losses or 0 }}" placeholder="Поражения" aria-label="Поражения" readonly>
                 </label>
 
                 <a class="game-btn profile-logout-btn" href="{{ url_for('auth.logout') }}">
