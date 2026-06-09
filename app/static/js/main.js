@@ -1017,11 +1017,20 @@ document.addEventListener('DOMContentLoaded', () => {
             return false;
         }
 
-        const chosenColor = card.dataset.cardColor === 'grey'
+        // Для чёрных карт (Полисвин и т.п.) нужен выбор цвета через модалку.
+        // Убираем drag-клон карты заранее, чтобы он не висел поверх модалки.
+        const needsColor = card.dataset.cardColor === 'grey';
+
+        if (needsColor) {
+            clearStuckGhosts();
+        }
+
+        const chosenColor = needsColor
             ? await chooseCardColor()
             : null;
 
-        if (card.dataset.cardColor === 'grey' && !chosenColor) {
+        // Игрок закрыл выбор цвета без выбора — отменяем ход.
+        if (needsColor && !chosenColor) {
             return false;
         }
 
@@ -1278,7 +1287,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     const isSent = await emitPlayCard(card);
 
                     if (!isSent) {
-                        await animateGhostBack(ghost, card);
+                        // Ход не принят (или отменён выбор цвета). Возвращаем
+                        // карту в руку. Если ghost уже убрали (Полисвин) —
+                        // просто снимаем прозрачность с оригинала.
+                        if (ghost.isConnected) {
+                            await animateGhostBack(ghost, card);
+                        } else {
+                            card.classList.remove('is-origin-hidden');
+                        }
                         return;
                     }
 
