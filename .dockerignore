@@ -1,0 +1,51 @@
+# Виртуальное окружение
+venv/
+.venv/
+.venv*/
+env/
+
+# Environment files
+.env
+.env.local
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Локальные базы данных
+*.sqlite3
+*.sqlite
+*.db
+
+# Логи
+*.log
+logs/
+
+# Docker files (не нужны внутри образа)
+Dockerfile
+docker-compose.yml
+docker-compose.override.yml
+
+# Тесты (не нужны в продакшн-образе)
+tests/
+
+# Документация и служебные файлы
+README.md
+memory/
+*.drawio
