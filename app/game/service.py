@@ -4,7 +4,7 @@ from typing import List, Optional
 from app.extensions import db
 from app.game.engine import GameRuleError
 from app.game.registry import create_game, get_game
-from app.models import Room, RoomPlayer
+from app.models import Room, RoomPlayer, User
 
 
 class GameServiceError(Exception):
@@ -44,6 +44,22 @@ def get_player_ids(room_id: uuid.UUID) -> List[str]:
     return [str(player.user_id) for player in players]
 
 
+def get_player_names(player_ids: List[str]) -> dict:
+    if not player_ids:
+        return {}
+    # id — UUID-колонка, нужны UUID-объекты, а не строки.
+    uuids = []
+    for pid in player_ids:
+        try:
+            uuids.append(uuid.UUID(str(pid)))
+        except (ValueError, AttributeError):
+            continue
+    if not uuids:
+        return {}
+    users = User.query.filter(User.id.in_(uuids)).all()
+    return {str(user.id): user.display_label for user in users}
+
+
 def get_game_or_error(room_id: uuid.UUID):
     game = get_game(str(room_id))
     if game is not None:
@@ -74,7 +90,8 @@ def create_game_for_room(room_id: uuid.UUID, starter_id=None):
         raise GameServiceError("game already exists", "game_exists", 409)
 
     player_ids = get_player_ids(room_id)
-    game = create_game(str(room_id), player_ids)
+    player_names = get_player_names(player_ids)
+    game = create_game(str(room_id), player_ids, player_names=player_names)
 
     room.status = "playing"
     db.session.commit()

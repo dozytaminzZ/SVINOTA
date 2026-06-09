@@ -26,8 +26,9 @@
                 aria-label="Загрузить фото профиля"
             >
 
-            <button class="profile-photo-btn" id="profile-avatar-btn" type="button">
-                <img class="profile-avatar-preview" id="profile-avatar-preview" alt="">
+            <button class="profile-photo-btn{% if current_user.avatar_url %} has-avatar{% endif %}" id="profile-avatar-btn" type="button">
+                <img class="profile-avatar-preview" id="profile-avatar-preview" alt=""
+                     src="{{ current_user.avatar_url or '' }}">
                 <span class="profile-photo-icon" aria-hidden="true"></span>
                 <span class="profile-photo-text">Загрузить<br>фото</span>
                 <span class="profile-upload-icon" aria-hidden="true"></span>
@@ -36,7 +37,7 @@
             <div class="profile-fields">
                 <label class="profile-field">
                     <span class="field-icon field-icon-user" aria-hidden="true"></span>
-                    <input type="text" name="name" value="{{ current_user.username }}" placeholder="Имя" aria-label="Имя">
+                    <input type="text" name="name" value="{{ current_user.display_label }}" placeholder="Никнейм" aria-label="Никнейм">
                     <svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M14 4l6 6L9 21H3v-6L14 4z"></path>
                         <path d="M12 6l6 6"></path>
@@ -45,12 +46,12 @@
 
                 <label class="profile-field">
                     <span class="field-icon field-icon-user" aria-hidden="true"></span>
-                    <input type="text" name="login" value="{{ current_user.username }}" placeholder="Логин" aria-label="Логин">
+                    <input type="text" name="login" value="{{ current_user.username }}" placeholder="Логин" aria-label="Логин" readonly>
                 </label>
 
                 <label class="profile-field">
                     <span class="field-icon field-icon-calendar" aria-hidden="true"></span>
-                    <input type="text" name="registered_at" placeholder="Дата регистрации" aria-label="Дата регистрации" readonly>
+                    <input type="text" name="registered_at" value="{{ created_at }}" placeholder="Дата регистрации" aria-label="Дата регистрации" readonly>
                 </label>
 
                 <a class="game-btn profile-logout-btn" href="{{ url_for('auth.logout') }}">
@@ -70,6 +71,8 @@
     const avatarInput = document.getElementById('profile-avatar-input');
     const avatarButton = document.getElementById('profile-avatar-btn');
     const avatarPreview = document.getElementById('profile-avatar-preview');
+    const nameInput = document.querySelector('input[name="name"]');
+    const saveBtn = document.getElementById('profile-save-btn');
 
     avatarButton.addEventListener('click', () => {
         avatarInput.click();
@@ -85,6 +88,66 @@
 
         avatarPreview.src = URL.createObjectURL(file);
         avatarButton.classList.add('has-avatar');
+
+        const formData = new FormData();
+        formData.append('avatar', file);
+
+        fetch('/auth/profile/avatar', {
+            method: 'POST',
+            body: formData
+        })
+            .then(r => r.json())
+            .then(data => {
+                if (data.error) {
+                    alert(data.error);
+                }
+            })
+            .catch(() => {
+                alert('Ошибка при загрузке фото');
+            });
     });
+
+    const currentDisplayLabel = {{ current_user.display_label | tojson }};
+
+    async function saveNickname() {
+        const newName = nameInput.value.trim();
+        if (!newName || newName === currentDisplayLabel) return;
+
+        try {
+            const r = await fetch('/auth/profile/update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ display_name: newName })
+            });
+            const data = await r.json();
+            if (data.error) {
+                alert(data.error);
+                nameInput.value = currentDisplayLabel;
+            } else {
+                nameInput.value = data.user.display_label;
+                location.reload();
+            }
+        } catch {
+            alert('Ошибка при сохранении имени');
+        }
+    }
+
+    nameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            saveNickname();
+        }
+    });
+
+    nameInput.addEventListener('blur', () => {
+        saveNickname();
+    });
+
+    if (saveBtn) {
+        saveBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            saveNickname();
+        });
+    }
 </script>
 {% endblock %}

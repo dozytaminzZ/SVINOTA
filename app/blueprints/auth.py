@@ -44,6 +44,8 @@ def _user_payload(user):
     return {
         'id': str(user.id),
         'username': user.username,
+        'display_name': user.display_name,
+        'display_label': user.display_label,
         'email': user.email,
         'is_guest': user.is_guest,
         'wins': user.wins,
@@ -302,3 +304,74 @@ def profile():
         return _json_error('authentication required', 401)
 
     return {'status': 'ok', 'user': _user_payload(current_user)}
+
+@auth_bp.route('/profile/update', methods=['POST'])
+def profile_update():
+    if not current_user.is_authenticated:
+        return _json_error('authentication required', 401)
+
+    data = _get_request_data()
+    # Никнейм (display_name) — отображаемое имя, редактируется свободно.
+    # Принимаем как 'display_name', так и legacy-ключ 'username' от старого фронта.
+    new_display = (data.get('display_name') or data.get('username') or '').strip()
+    new_email = (data.get('email') or '').strip() or None
+
+    if new_display:
+        if len(new_display) > 50:
+            return _json_error('display name too long')
+
+    if new_email:
+        existing_email = User.query.filter_by(email=new_email).first()
+        if existing_email is not None and str(existing_email.id) != str(current_user.id):
+            return _json_error('email already exists')
+
+    if new_display:
+        # Пустая строка снимает ник и возвращает показ логина.
+        current_user.display_name = new_display
+
+    if new_email:
+        current_user.email = new_email
+
+    db.session.commit()
+
+    return {'status': 'ok', 'user': _user_payload(current_user)}
+
+@auth_bp.route('/profile/avatar', methods=['POST'])
+def profile_avatar():
+    if not current_user.is_authenticated:
+        return _json_error('authentication required', 401)
+
+    file = request.files.get('avatar')
+
+    if file is None:
+        data = _get_request_data()
+
+        if data.get('remove'):
+            current_user.avatar_url = None
+            db.session.commit()
+            return {'status': 'ok', 'avatar_url': None}
+
+        return _json_error('no file provided')
+
+    import base64
+    import os
+
+    allowed_extensions = {'png', 'jpg', 'jpeg'}
+    filename = file.filename or ''
+    ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
+
+    if ext not in allowed_extensions:
+        return _json_error('only png, jpg, jpeg allowed')
+
+    file_data = file.read()
+
+    if len(file_data) > 5 * 1024 * 1024:
+        return _json_error('file too large')
+
+    b64 = base64.b64encode(file_data).decode('utf-8')
+    data_url = f"data:image/{ext};base64,{b64}"
+
+    current_user.avatar_url = data_url
+    db.session.commit()
+
+    return {'status': 'ok', 'avatar_url': data_url}

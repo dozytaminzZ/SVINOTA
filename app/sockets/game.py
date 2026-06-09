@@ -150,6 +150,7 @@ def register_game_socket_handlers(socketio):
             game = get_game_or_error(room_id)
 
             result = game.call_svintus(current_user.id)
+            finalize_room_if_finished(room_id, game)
 
             public_state = game.get_state()
             private_state = game.get_state(viewer_id=current_user.id)
@@ -169,11 +170,30 @@ def register_game_socket_handlers(socketio):
             game = get_game_or_error(room_id)
 
             result = game.cover_deck_press(current_user.id)
+            finalize_room_if_finished(room_id, game)
 
             public_state = game.get_state()
             private_state = game.get_state(viewer_id=current_user.id)
             emit("game:action", {"result": result}, to=request.sid)
             emit("game:state", public_state, to=str(room_id))
             emit("game:state", private_state, to=request.sid)
+        except (GameServiceError, GameRuleError) as exc:
+            emit_error(str(exc), getattr(exc, "code", "error"))
+
+    @socketio.on("game:remove_player")
+    def handle_remove_player(data):
+        if not require_auth():
+            return
+        try:
+            room_id = parse_room_id((data or {}).get("room_id"))
+            get_membership(room_id, current_user.id)
+            game = get_game_or_error(room_id)
+
+            game.remove_player(str(current_user.id))
+            finalize_room_if_finished(room_id, game)
+
+            public_state = game.get_state()
+            emit("game:state", public_state, to=str(room_id))
+            emit("game:removed_player", {"player_id": str(current_user.id)}, to=str(room_id))
         except (GameServiceError, GameRuleError) as exc:
             emit_error(str(exc), getattr(exc, "code", "error"))

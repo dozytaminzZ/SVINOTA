@@ -158,7 +158,8 @@ def _room_seats(room):
             'seat_index': seat_index,
             'user_id': member.user_id,
             'is_empty': False,
-            'name': user.username if user else 'Игрок',
+            'name': user.display_label if user else 'Игрок',
+            'avatar_url': user.avatar_url if user else None,
             'is_owner': member.user_id == room.owner_id,
             'is_current': current_user.is_authenticated and member.user_id == current_user.id,
             'is_ready': member.is_ready,
@@ -204,7 +205,70 @@ def _room_active_players(room):
     return players
 
 
+def _arrange_opponents(opponents_ordered):
+    """Разложить оппонентов (в порядке хода от текущего игрока) по местам
+    за столом: справа — следующий ходящий, слева — последний перед нами,
+    сверху — остальные слева направо в порядке хода.
+
+    Возвращает (top_players, left_player, right_player).
+    """
+    opponents = list(opponents_ordered)
+    count = len(opponents)
+
+    if count == 0:
+        return [], None, None
+    if count == 1:
+        # Единственный оппонент — напротив, ставим сверху по центру.
+        return opponents, None, None
+    if count == 2:
+        # Один справа (следующий), один слева (предыдущий).
+        return [], opponents[1], opponents[0]
+
+    # 3+ оппонентов: следующий справа, последний слева, середина сверху.
+    right_player = opponents[0]
+    left_player = opponents[-1]
+    middle = opponents[1:-1]
+    # Верхняя дуга читается слева направо в порядке хода, поэтому
+    # разворачиваем середину: ближайший к left — слева, к right — справа.
+    top_players = list(reversed(middle))[:3]
+    return top_players, left_player, right_player
+
+
+def _release_finished_membership():
+    """Если игрок числится в завершённой комнате — выходит из неё и
+    подчищает игру из реестра, чтобы можно было начать новую партию."""
+    membership = RoomPlayer.query.filter_by(user_id=current_user.id).first()
+
+    if membership is None:
+        return
+
+    room = db.session.get(Room, membership.room_id)
+
+    if room is None or room.status != 'finished':
+        return
+
+    from app.game.registry import remove_game
+
+    room_id = room.id
+    db.session.delete(membership)
+    db.session.flush()
+
+    remaining = RoomPlayer.query.filter_by(room_id=room_id).count()
+
+    if remaining == 0:
+        # Последний игрок ушёл — удаляем комнату и игру целиком.
+        remove_game(str(room_id))
+        room_to_delete = db.session.get(Room, room_id)
+        if room_to_delete is not None:
+            db.session.delete(room_to_delete)
+
+    db.session.commit()
+
+
 def _create_room_for_current_user(max_players=6, is_private=False):
+    # Освобождаем игрока от завершённой партии перед созданием новой.
+    _release_finished_membership()
+
     existing_membership = RoomPlayer.query.filter_by(user_id=current_user.id).first()
 
     if existing_membership is not None:
@@ -299,6 +363,15 @@ def _leave_current_room(room_id_raw=''):
         if remaining == 0 and room is not None:
             db.session.delete(room)
 
+        if room is not None and room.status == 'playing':
+            from app.game.registry import get_game
+            from app.game.service import finalize_room_if_finished
+
+            game = get_game(str(room.id))
+            if game is not None and user.id:
+                game.remove_player(str(user.id))
+                finalize_room_if_finished(room.id, game)
+
     db.session.flush()
     guest_logged_out = _cleanup_guest_users_if_unused(cleanup_user_ids, user.id)
     db.session.commit()
@@ -344,6 +417,7 @@ def create_game():
             }, 201
 
         _ensure_guest_user()
+        _release_finished_membership()
 
         existing_membership = RoomPlayer.query.filter_by(user_id=current_user.id).first()
         room = None
@@ -405,6 +479,7 @@ def create_game():
         return redirect(url_for('lobby.game_table', room_id=str(room.id)))
 
     _ensure_guest_user()
+    _release_finished_membership()
 
     existing_membership = RoomPlayer.query.filter_by(user_id=current_user.id).first()
     room = None
@@ -600,23 +675,66 @@ def game_table():
     if current_player is None and players:
         current_player = players[0]
 
-    opponents = [
-        player
-        for player in players
-        if current_player is None or player['user_id'] != current_player['user_id']
-    ]
+    # Determine the ordered list of players around the table based on the
+    # game's turn order, starting with the current player.
+    game = get_game(str(room.id))
+    game_player_ids = None
+
+    if game is not None:
+        game_state = game.get_state()
+        game_player_ids = [p['id'] for p in game_state.get('players', [])]
+
+    # Build a list of opponents ordered in turn order, starting with the
+    # player who moves right after the current player.
+    if game_player_ids and current_player:
+        # Map all players by id for quick lookup.
+        players_by_id = {player['id']: player for player in players}
+        # Get the turn-order list of ids.
+        ordered_ids = game_player_ids
+        current_id = str(current_player.get('user_id', ''))
+        # Rotate the list so current player is first.
+        try:
+            current_idx = ordered_ids.index(current_id)
+        except ValueError:
+            current_idx = 0
+        rotated_ids = ordered_ids[current_idx:] + ordered_ids[:current_idx]
+        # Remove the current player, keep only opponents in turn order.
+        opponents_ordered = [
+            players_by_id[pid]
+            for pid in rotated_ids[1:]
+            if pid in players_by_id
+        ]
+    else:
+        opponents_ordered = [
+            player
+            for player in players
+            if current_player is None or player['user_id'] != current_player['user_id']
+        ]
+
+    # Распределяем оппонентов по местам за столом так, чтобы порядок хода
+    # читался естественно по кругу. Текущий игрок сидит внизу. Ход идёт по
+    # часовой стрелке: следующий — справа, затем по верхней дуге слева
+    # направо, и последний перед нами — слева.
+    top_players, left_player, right_player = _arrange_opponents(opponents_ordered)
 
     return render_template(
         'lobby.html',
         room=room,
         current_player=current_player,
-        top_players=opponents[:3],
-        left_player=opponents[3] if len(opponents) > 3 else None,
-        right_player=opponents[4] if len(opponents) > 4 else None,
+        top_players=top_players,
+        left_player=left_player,
+        right_player=right_player,
         player_names={player['id']: player['name'] for player in players},
         result_url=url_for('lobby.game_result', room_id=str(room.id)),
     )
 
+
+@lobby_bp.route('/profile', methods=['GET'])
+def profile_page():
+    from app.models import User
+    user = current_user._get_current_object() if current_user.is_authenticated else None
+    created_at = user.created_at.strftime('%d.%m.%Y') if user and user.created_at else '—'
+    return render_template('profile.html', user=user, created_at=created_at)
 
 @lobby_bp.route('/result', methods=['GET'])
 def game_result():
@@ -633,33 +751,44 @@ def game_result():
     if room is None or game is None:
         return redirect(url_for('index'))
 
-    players = _room_active_players(room)
-    players_by_id = {player['id']: player for player in players}
     state = game.get_state()
     winner_id = state.get('winner_id')
-    winner_name = players_by_id.get(winner_id, {}).get('name', 'Победитель')
+    winner_name = state.get('winner_name') or 'Победитель'
 
+    # Аватары игроков по id (из посадки за столом).
+    avatars_by_id = {
+        player['id']: player.get('avatar_url')
+        for player in _room_active_players(room)
+    }
+    winner_avatar = avatars_by_id.get(winner_id)
+
+    # Победитель забирает очки за чужие карты => больше очков = выше место.
+    # Победитель всегда первым, далее по убыванию очков, при равенстве —
+    # по числу оставшихся карт (меньше — выше).
     ordered_players = sorted(
         state.get('players', []),
-        key=lambda player: (0 if player['id'] == winner_id else 1, player['hand_count'])
+        key=lambda player: (
+            0 if player['id'] == winner_id else 1,
+            -player.get('score', 0),
+            player.get('hand_count', 0),
+        )
     )
 
     results = []
 
     for index, player in enumerate(ordered_players, start=1):
-        player_name = players_by_id.get(player['id'], {}).get('name', 'Игрок')
-        cards = player.get('hand_count', 0)
-
         results.append({
             'place': index,
-            'name': player_name,
-            'cards': cards,
-            'score': 0 if player['id'] == winner_id else cards,
+            'name': player.get('name', 'Игрок'),
+            'cards': player.get('hand_count', 0),
+            'score': player.get('score', 0),
+            'avatar_url': avatars_by_id.get(player['id']),
         })
 
     return render_template(
         'game_result.html',
         winner_name=winner_name,
+        winner_avatar=winner_avatar,
         results=results,
     )
 

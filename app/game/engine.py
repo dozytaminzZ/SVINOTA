@@ -64,6 +64,9 @@ class GameState:
     svintus_deadlines: Dict[str, float] = field(default_factory=dict)
     cover_deck: Optional[CoverDeckEvent] = None
     turn_drawn: bool = False
+    # Кто и сколько карт получил за последний проигранный Хлопкопыт.
+    # Отдаётся в state один раз и затем сбрасывается.
+    last_cover_penalty: Optional[dict] = None
 
 class GameRuleError(Exception):
     def __init__(self, message: str, code: str = "invalid_action"):
@@ -71,14 +74,32 @@ class GameRuleError(Exception):
         self.code = code
 
 class GameEngine:
-    def __init__(self, player_ids: List[str], config: Optional[GameConfig] = None, seed: Optional[int] = None, game_id: Optional[str] = None):
+    def __init__(self, player_ids: List[str], config: Optional[GameConfig] = None, seed: Optional[int] = None, game_id: Optional[str] = None, player_names: Optional[Dict[str, str]] = None):
         if len(player_ids) < 2:
             raise GameRuleError("at least 2 players required", "invalid_setup")
 
         self.config = config or GameConfig()
         self._rng = random.Random(seed)
         players = [str(pid) for pid in player_ids]
+        self.player_names = {str(pid): name for pid, name in (player_names or {}).items()}
         self.state = self._create_initial_state(players, game_id)
+
+    def _player_name(self, player_id: str) -> str:
+        return self.player_names.get(str(player_id), "Игрок")
+
+    def _hand_score(self, player_id: str) -> int:
+        total = 0
+        for card in self.state.hands.get(player_id, []):
+            total += self._card_score(card)
+        return total
+
+    @staticmethod
+    def _card_score(card: Card) -> int:
+        if card.type in BLACK_TYPES:
+            return 30
+        if card.type in SPECIAL_TYPES:
+            return 20
+        return card.value or 0
 
     def _create_initial_state(self, players: List[str], game_id: Optional[str]) -> GameState:
         deck = self._build_deck()
@@ -151,13 +172,62 @@ class GameEngine:
     def _top_discard(self) -> Card:
         return self.state.discard[-1]
 
-    def _current_player_id(self) -> str:
-        return self.state.players[self.state.current_player_idx]
+    def _current_player_id(self) -> Optional[str]:
+        if not self.state.players:
+            return None
+        idx = self.state.current_player_idx % len(self.state.players)
+        return self.state.players[idx]
 
     def _advance_turn(self, skip_next: bool = False):
         step = 1 + (1 if skip_next else 0)
         self.state.current_player_idx = (self.state.current_player_idx + step * self.state.direction) % len(self.state.players)
         self.state.turn_drawn = False
+
+    def _remove_player(self, player_id: str):
+        player_id = str(player_id)
+        if player_id not in self.state.players:
+            return
+
+        removed_idx = self.state.players.index(player_id)
+        current_idx = self.state.current_player_idx % len(self.state.players)
+        was_current = (removed_idx == current_idx)
+
+        # Удаляем игрока и его руку из активной игры.
+        self.state.players.remove(player_id)
+        self.state.hands[player_id] = []
+        self.state.svintus_deadlines.pop(player_id, None)
+        if self.state.cover_deck and player_id in self.state.cover_deck.presses:
+            self.state.cover_deck.presses.remove(player_id)
+
+        remaining = len(self.state.players)
+
+        if remaining == 0:
+            self.state.current_player_idx = 0
+        elif was_current:
+            # Ход переходит к следующему игроку. После удаления элемент,
+            # который шёл за ушедшим, занял позицию removed_idx (при ходе
+            # вперёд). Для обратного направления берём предыдущего.
+            if self.state.direction == 1:
+                self.state.current_player_idx = removed_idx % remaining
+            else:
+                self.state.current_player_idx = (removed_idx - 1) % remaining
+            self.state.turn_drawn = False
+        else:
+            # Ушёл не текущий игрок: если он стоял до текущего в списке,
+            # индекс текущего сдвигается на один влево.
+            if removed_idx < current_idx:
+                current_idx -= 1
+            self.state.current_player_idx = current_idx % remaining
+
+        if remaining == 1:
+            self.state.status = "finished"
+            self.state.winner_id = self.state.players[0]
+
+        if self.state.cover_deck and len(self.state.cover_deck.presses) >= remaining:
+            self._resolve_cover_deck_timeout(time.time())
+
+    def remove_player(self, player_id: str):
+        self._remove_player(player_id)
 
     def _is_playable(self, card: Card) -> bool:
         top = self._top_discard()
@@ -206,25 +276,50 @@ class GameEngine:
         if event is None:
             return
 
+        penalized = []
         missing = [pid for pid in self.state.players if pid not in event.presses]
         if missing:
+            # Не успевшие нажать берут штрафные карты.
             for pid in missing:
                 self._draw_to_player(pid, self.config.penalty_cover_deck)
+                penalized.append(pid)
         elif event.presses:
-            self._draw_to_player(event.presses[-1], self.config.penalty_cover_deck)
+            # Все успели — штраф последнему нажавшему.
+            last = event.presses[-1]
+            self._draw_to_player(last, self.config.penalty_cover_deck)
+            penalized.append(last)
 
         self.state.cover_deck = None
+        if penalized:
+            self.state.last_cover_penalty = {
+                "id": str(uuid.uuid4()),
+                "player_ids": penalized,
+                "count": self.config.penalty_cover_deck,
+            }
 
     def get_public_state(self, viewer_id: Optional[str] = None) -> Dict:
         self._check_timeouts()
         now = time.time()
 
+        # Очки: победитель забирает сумму номиналов карт, оставшихся
+        # на руках у всех соперников; у остальных за партию 0.
+        winner_id = self.state.winner_id
+        scores = {pid: 0 for pid in self.state.players}
+        if winner_id is not None and winner_id in scores:
+            scores[winner_id] = sum(
+                self._hand_score(pid)
+                for pid in self.state.players
+                if pid != winner_id
+            )
+
         players = []
         for pid in self.state.players:
             players.append({
                 "id": pid,
+                "name": self._player_name(pid),
                 "hand_count": len(self.state.hands[pid]),
-                "is_current": pid == self._current_player_id()
+                "is_current": pid == self._current_player_id(),
+                "score": scores.get(pid, 0),
             })
 
         svintus = []
@@ -244,11 +339,24 @@ class GameEngine:
         else:
             cover_deck = {"active": False}
 
+        cover_penalty = None
+        if self.state.last_cover_penalty:
+            penalty = self.state.last_cover_penalty
+            cover_penalty = {
+                "id": penalty.get("id"),
+                "player_ids": list(penalty.get("player_ids", [])),
+                "player_names": [self._player_name(pid) for pid in penalty.get("player_ids", [])],
+                "count": penalty.get("count", 0),
+            }
+
         payload = {
             "game_id": self.state.game_id,
             "status": self.state.status,
             "players": players,
             "current_player_id": self._current_player_id(),
+            "current_player_name": self._player_name(self._current_player_id()),
+            "winner_id": self.state.winner_id,
+            "winner_name": self._player_name(self.state.winner_id) if self.state.winner_id else None,
             "direction": self.state.direction,
             "current_color": self.state.current_color,
             "top_discard": self._top_discard().to_dict(),
@@ -256,7 +364,8 @@ class GameEngine:
             "discard_count": len(self.state.discard),
             "pending_draw": self.state.pending_draw,
             "svintus": svintus,
-            "cover_deck": cover_deck
+            "cover_deck": cover_deck,
+            "cover_penalty": cover_penalty
         }
 
         if viewer_id is not None:
@@ -277,7 +386,7 @@ class GameEngine:
             self._apply_invalid_penalty(player_id)
             raise GameRuleError("Не ваша очередь", "not_your_turn")
         if self.state.pending_draw > 0:
-            raise GameRuleError("draw penalty required", "draw_required")
+            raise GameRuleError("Тащи карты из колоды", "draw_required")
 
         hand = self.state.hands[player_id]
         card = next((c for c in hand if c.id == card_id), None)
@@ -373,7 +482,7 @@ class GameEngine:
             self._apply_invalid_penalty(player_id)
             raise GameRuleError("Не ваша очередь", "not_your_turn")
         if self.state.pending_draw > 0:
-            raise GameRuleError("draw penalty required", "draw_required")
+            raise GameRuleError("Тащи карты из колоды", "draw_required")
 
         if not self.state.turn_drawn:
             if not self.config.allow_pass_without_draw and self._player_has_playable(player_id):
@@ -405,7 +514,14 @@ class GameEngine:
 
         event.presses.append(player_id)
         if len(event.presses) == len(self.state.players):
-            self._draw_to_player(event.presses[-1], self.config.penalty_cover_deck)
+            # Все нажали — последний нажавший проиграл и берёт карты.
+            last = event.presses[-1]
+            self._draw_to_player(last, self.config.penalty_cover_deck)
             self.state.cover_deck = None
+            self.state.last_cover_penalty = {
+                "id": str(uuid.uuid4()),
+                "player_ids": [last],
+                "count": self.config.penalty_cover_deck,
+            }
 
         return {"status": "ok"}

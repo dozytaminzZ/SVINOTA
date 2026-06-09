@@ -16,6 +16,7 @@ def create_app(config_class=Config):
     login_manager.login_message = None
     migrate.init_app(app, db)
     socketio.init_app(app, cors_allowed_origins="*")
+    login_manager.init_app(app)
 
     from app import models
 
@@ -76,5 +77,11 @@ def create_app(config_class=Config):
         if not current_user.is_authenticated or getattr(current_user, 'is_guest', False):
             return redirect(url_for('auth.index'))
 
-        return render_template('profile.html')
+        user = current_user._get_current_object()
+        created_at = (
+            user.created_at.strftime('%d.%m.%Y')
+            if user and user.created_at else '—'
+        )
+
+        return render_template('profile.html', user=user, created_at=created_at)
     return app
