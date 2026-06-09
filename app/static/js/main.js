@@ -673,11 +673,26 @@ document.addEventListener('DOMContentLoaded', () => {
         return button;
     }
 
+    // Удаляет залипшие визуальные клоны карт (ghost) и снимает
+    // прозрачность с оригиналов. Защита от случаев, когда авторитетный
+    // game:state перерисовал руку во время drag/анимации (напр. Полисвин
+    // с модалкой выбора цвета).
+    function clearStuckGhosts() {
+        document.querySelectorAll('.drag-card-ghost, .draw-card-ghost').forEach((el) => {
+            el.remove();
+        });
+
+        document.querySelectorAll('.play-card.is-origin-hidden').forEach((el) => {
+            el.classList.remove('is-origin-hidden');
+        });
+    }
+
     function renderHand(cards = []) {
         if (!playerHand) {
             return;
         }
 
+        clearStuckGhosts();
         playerHand.replaceChildren();
 
         cards.forEach((card) => {
@@ -1267,11 +1282,18 @@ document.addEventListener('DOMContentLoaded', () => {
                         return;
                     }
 
-                    // Ход принят сервером. Доводим карту до стола и убираем
-                    // оригинал; авторитетный game:state затем перерисует руку
-                    // и верхнюю карту кона.
-                    await animateGhostToPlayZone(ghost);
+                    // Ход принят сервером. Если за время ожидания (напр. выбор
+                    // цвета для Полисвина) авторитетный game:state уже перерисовал
+                    // руку, ghost/оригинал могли быть удалены — тогда просто
+                    // подчищаем возможные остатки. Иначе доигрываем анимацию.
+                    if (ghost.isConnected) {
+                        await animateGhostToPlayZone(ghost);
+                    } else {
+                        ghost.remove();
+                    }
+
                     removePlayedCard(card);
+                    clearStuckGhosts();
                     return;
                 }
 
