@@ -1712,6 +1712,12 @@ a {
     color: #f3e7dd;
     font-size: 22px;
     font-weight: 700;
+
+    /* Длинные ники обрезаем многоточием, чтобы не ломать вёрстку. */
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .player-badge span,
@@ -1913,6 +1919,8 @@ a {
     z-index: 13;
 
     min-width: 174px;
+    /* Ограничиваем ширину, чтобы длинный ник не наезжал на блок хода. */
+    max-width: 300px;
     height: 86px;
     padding: 10px 18px;
     gap: 14px;
@@ -1920,6 +1928,16 @@ a {
     border-radius: 30px;
 
     transform: translateX(-190px);
+}
+
+/* Контейнеры с текстом должны позволять обрезку во flex-раскладке. */
+.you-badge > div,
+.player-badge > div {
+    min-width: 0;
+}
+
+.you-badge strong {
+    max-width: 190px;
 }
 
 .turn-status {

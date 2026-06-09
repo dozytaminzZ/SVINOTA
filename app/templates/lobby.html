@@ -103,7 +103,7 @@
         <div class="you-badge{% if current_player and current_player.is_turn %} active-player{% endif %}" data-player-id="{{ current_player.user_id if current_player else '' }}">
             <img src="{{ (current_player.avatar_url if current_player else None) or url_for('static', filename='img/logo.png') }}" alt="">
             <div>
-                <strong>Вы{% if current_player %} ({{ current_player.name }}){% endif %}</strong>
+                <strong title="{% if current_player %}Вы ({{ current_player.name }}){% else %}Вы{% endif %}">Вы{% if current_player %} ({{ current_player.name }}){% endif %}</strong>
                 <span>{{ hand_cards|length }} карт</span>
             </div>
         </div>
