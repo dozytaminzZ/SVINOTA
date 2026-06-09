@@ -8,7 +8,7 @@ env/
 # Environment variables
 .env
 .env.local
-
+.env.1
 # Python byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

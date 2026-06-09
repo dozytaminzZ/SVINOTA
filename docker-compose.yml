@@ -1,0 +1,49 @@
+# === SVINOTA Docker Compose ===
+# Запуск: docker compose up -d --build
+# Остановка: docker compose down
+# С удалением тома БД: docker compose down -v
+
+services:
+  # ─── PostgreSQL ───
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: svinota
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-svinota_pg_pass_2024}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d svinota"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ─── Flask-приложение ───
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${SVINOTA_PORT:-5000}:5000"
+    environment:
+      SECRET_KEY: ${SECRET_KEY:-svinota_prod_secret_change_me}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-svinota_pg_pass_2024}@db:5432/svinota
+    depends_on:
+      db:
+        condition: service_healthy
+    # Лимиты ресурсов (опционально)
+    # deploy:
+    #   resources:
+    #     limits:
+    #       memory: 512M
+    #       cpus: "1.0"
+
+volumes:
+  pgdata:
+    driver: local
